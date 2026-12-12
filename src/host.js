@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { investigate } from './research.js'
+import { registerHistory } from './history.js'
 
-export const inject = ['connection', 'llm', 'sessionQuery', 'agentDefaultModel']
+export const inject = ['connection', 'llm', 'sessionQuery', 'agentDefaultModel', 'storageDomain']
 
 function textBlocks(blocks) {
   return (blocks ?? []).filter(b => b.type === 'text').map(b => b.text).join('')
@@ -77,7 +78,8 @@ export async function* answer(ctx, req, signal) {
   yield { done: true }
 }
 
-export function apply(ctx) {
+export async function apply(ctx) {
+  await registerHistory(ctx)
   ctx.connection.fetch.register({path:'/api/sidelens/question',methods:['POST'],requestBody:'buffered',
     async fetch(request) {
       const {sessionId, callId, title} = await request.json()

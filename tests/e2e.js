@@ -1,7 +1,8 @@
 import { chromium } from 'playwright-core'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
+import { checkHistory } from './history.e2e.js'
 
 const root = (await readFile('.lab/latest-run.txt','utf8')).trim()
 const log = await readFile(path.join(root,'server.log'),'utf8')
@@ -17,8 +18,42 @@ page.on('console', m => {if(m.type()==='error') errors.push(m.text().replace(/ht
 const calls = async () => (await readFile(path.join(root,'calls.jsonl'),'utf8').catch(()=>'' )).trim().split('\n').filter(Boolean).map(JSON.parse)
 const editor = page.locator('[contenteditable=true]:visible').first()
 const pause = ms => new Promise(r=>setTimeout(r,ms))
-try {
+async function run() {
   await page.goto(url)
+  if (process.argv.includes('--restart')) {
+    const {a,b} = JSON.parse(await readFile(path.join(root,'test-sessions.json'),'utf8'))
+    const before = (await calls()).length
+    await page.locator('[data-row-key="'+a+'"]').click({timeout:25000})
+    const source = page.locator('[data-chat-flow-kind="assistant-step"]:visible').first()
+    await source.filter({hasText:'普通追问使用固定背景'}).waitFor()
+    await selectedText(source,'普通追问使用固定背景')
+    await page.getByRole('button',{name:'问旁研'}).click()
+    const panel = page.locator('.sidelens-panel')
+    await panel.evaluate(el => { el.style.width = '320px' })
+    await panel.getByRole('button',{name:'旁聊历史'}).click()
+    const rows = panel.locator('[data-sidelens-thread]')
+    assert.equal(await rows.count(),2)
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
+    if (process.env.SIDELENS_SCREENSHOTS) await panel.screenshot({path:path.join(root,'narrow.png')})
+    await rows.filter({hasText:'新思路'}).locator('.sidelens-resume').click()
+    assert.equal(await panel.getByRole('textbox').inputValue(),'同句新讨论')
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await panel.getByRole('button',{name:'旁聊历史'}).click()
+    await rows.filter({hasText:'恢复后继续第一段'}).locator('.sidelens-resume').click()
+    assert.match(await panel.innerText(),/说明第一点/)
+    await page.locator('[data-row-key="'+b+'"]').click()
+    await page.getByText('Session B origin',{exact:true}).first().waitFor()
+    // A new browser has no open SideLens tab in B. Read without creating a new thread.
+    const cleared = await page.evaluate(async sessionId => {
+      const response = await fetch('/api/sidelens/history',{method:'POST',
+        headers:{'content-type':'application/json'},body:JSON.stringify({sessionId})})
+      return response.json()
+    },b.slice('session:'.length))
+    assert.deepEqual(cleared,{revision:null,history:null})
+    assert.equal((await calls()).slice(before).filter(c=>c.purpose?.startsWith('sidelens')).length,0)
+    console.log('PASS 重启 DSH 宿主并更换浏览器后恢复双旁聊、历史、名称、草稿，已删除记录没有复现')
+    return
+  }
   await editor.waitFor({timeout:25000})
   await page.getByRole('button',{name:'继续',exact:true}).click({timeout:4000}).catch(()=>{})
   await editor.click()
@@ -28,7 +63,7 @@ try {
   const currentRow = () => page.locator('[data-row-key^="session:"][aria-selected=true]').getAttribute('data-row-key')
   const switchTo = key => page.locator('[data-row-key="'+key+'"]').click()
   const a = await currentRow()
-  const selectedText = async (locator, text) => {
+  async function selectedText(locator, text) {
     await locator.evaluate((el, text) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
       let node
@@ -46,6 +81,10 @@ try {
   const main = page.locator('[data-chat-flow-kind="assistant-step"]:visible').last()
   const type = async text => { await editor.click(); await editor.press('Control+End'); await page.keyboard.type(text) }
   const panel = page.locator('.sidelens-panel')
+  const capture = async name => {
+    if (process.env.SIDELENS_SCREENSHOTS) await panel.screenshot({path:path.join(root,name+'.png')})
+  }
+  page.setDefaultTimeout(10000)
   const ask = async text => { await panel.getByRole('textbox').fill(text); await panel.getByText('发送追问').click() }
   await page.getByRole('button',{name:'新建会话',exact:true}).first().click()
   await type('Session B origin')
@@ -53,6 +92,7 @@ try {
   await main.getByText(/普通追问使用固定背景/).first().waitFor()
   const b = await currentRow()
   assert.notEqual(a,b)
+  await writeFile(path.join(root,'test-sessions.json'),JSON.stringify({a,b}))
   await type('B draft')
   await switchTo(a)
   await main.waitFor()
@@ -98,21 +138,66 @@ try {
   assert.ok(!JSON.stringify(side[1].messages).includes('MAIN_ONLY_LATER'))
   assert.ok(!side[1].tools?.length)
   const plainDraft = () => editor.evaluate(el => [...el.children].map(p => p.textContent === '' ? '' : p.innerText).join('\n'))
-  const draft = await plainDraft()
+  let draft = await plainDraft()
   assert.deepEqual(draft.split('\n').sort(),['Draft line one','Draft line two','Edited late'])
   assert.ok(draft.includes('Draft line one') && draft.includes('Edited late'))
   const mainTurns = await page.locator('[data-chat-flow-kind="user"]').count()
-  await selectedText(reply,'这条结论可以带回主线')
-  await page.getByRole('button',{name:'带回主线'}).click()
+  const preview = panel.getByRole('region',{name:'回填预览'})
+  const confirm = panel.getByRole('button',{name:'确认追加'})
+  const undo = panel.getByRole('button',{name:'撤销追加'})
+  async function plan() {
+    await selectedText(reply,'这条结论可以带回主线')
+    await page.getByRole('button',{name:'带回主线'}).click()
+    await preview.waitFor()
+    assert.equal(await preview.locator('mark').textContent(),'\n这条结论可以带回主线')
+    assert.equal(await plainDraft(),draft)
+  }
+  await plan()
+  await preview.getByText('取消').click()
+  assert.equal(await plainDraft(),draft)
+  await plan()
+  const oldConfirm = await confirm.elementHandle()
+  await switchTo(b)
+  await oldConfirm.evaluate(el=>el.click())
+  await oldConfirm.dispose()
+  assert.equal(await plainDraft(),'B draft')
+  await switchTo(a)
+  await panel.locator('blockquote').waitFor()
+  assert.equal(await preview.count(),0)
+  assert.equal(await plainDraft(),draft)
+  await plan()
+  await capture('preview')
+  await type(' changed')
+  draft = await plainDraft()
+  await confirm.click()
+  await preview.getByText(/预览已更新/).waitFor()
+  assert.equal(await plainDraft(),draft)
+  await confirm.click()
   const appended = draft + '\n这条结论可以带回主线'
   assert.equal(await plainDraft(),appended)
+  await undo.click()
+  assert.equal(await plainDraft(),draft)
+  await plan()
+  await confirm.click()
+  assert.equal(await plainDraft(),appended)
+  await capture('chat')
+  console.log('PASS 回填预览、取消、编辑后再次确认、精确撤销')
   assert.equal(await page.locator('[data-chat-flow-kind="user"]').count(),mainTurns)
+  const oldUndo = await undo.elementHandle()
   await switchTo(b)
+  await oldUndo.evaluate(el=>el.click())
+  await oldUndo.dispose()
   assert.equal(await editor.innerText(),'B draft')
   console.log('PASS 真实 DSH Web：零调用打开、首段流式、两轮快照、A/B 隔离、最新多行草稿追加、主线手动发送')
   await switchTo(a)
   await panel.getByText('发送追问',{exact:true}).waitFor()
   assert.equal(await plainDraft(),appended)
+  await type(' extra')
+  const edited = await plainDraft()
+  await undo.click()
+  await panel.getByText(/无法安全撤销/).waitFor()
+  assert.equal(await plainDraft(),edited)
+  console.log('PASS 用户改写草稿后拒绝撤销')
   const field = panel.getByRole('textbox')
   await field.fill('排版测试')
   await field.press('Shift+Enter')
@@ -141,6 +226,7 @@ try {
   assert.deepEqual(research[0].tools,['search','read'])
   assert.ok(JSON.stringify(research[0].messages).includes('接着解释'))
   console.log('PASS 独立研究循环：只读工具、真实文件、既有问答和路径依据')
+  await checkHistory({page,panel,main,field,reply,selectedText,ask,calls,switchTo,a,b,plainDraft,capture})
   await page.getByRole('button',{name:'新建会话',exact:true}).first().click()
   await type('QUESTION_CARD')
   await page.getByRole('button',{name:'发送消息'}).click()
@@ -152,8 +238,13 @@ try {
   assert.match(await quote.innerText(),/青色.*清冷/)
   await ask('比较两个选项')
   await reply.getByText(/随后继续讨论/).waitFor()
+  await panel.getByText('发送追问').waitFor()
+  await page.locator('.sidelens-panel[data-saved=true]').waitFor()
   assert.equal(await card.isVisible(),true)
   console.log('PASS 真实主 Agent 选择题：题目和选项带入旁聊，讨论后仍待主线提交')
+}
+try {
+  await run()
 } catch (error) {
   console.error((await page.locator('body').innerText()).slice(-1500))
   console.error(await page.locator('button:visible').evaluateAll(bs=>bs.map(b=>[b.title,b.getAttribute('aria-label'),b.innerText].filter(Boolean).join('|')).filter(Boolean).slice(0,60)))

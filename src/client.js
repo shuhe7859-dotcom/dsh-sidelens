@@ -12,14 +12,100 @@ window.__ModuleLoader__.load({
     const kind = 'sidelens'
     const id = 'dsh-sidelens'
 
+    // Persist only side-chat data. Main drafts, undo coordinates and request state stay in memory.
+    function serialize(book) {
+      if (!book.threads.length) return null
+      return {
+        selected: book.selected,
+        threads: book.threads.map(({ id, seq, quote, questionCard, title, turns, draft, busy, background, updatedAt }) =>
+          ({ id, seq, quote, questionCard, title, turns, background, updatedAt,
+            draft: draft || (busy && !turns.at(-1).complete ? turns.at(-1).question : '') }))
+      }
+    }
+    async function historyRequest(body, keepalive = false) {
+      const response = await fetch('/api/sidelens/history', {
+        method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body), keepalive
+      })
+      if (!response.ok) {
+        const error = new Error(({
+          409:'另一窗口已修改历史。请先复制未保存的内容，再刷新页面。',
+          413:'本会话历史超过 8 MiB，请删除不需要的旁聊后重试。',
+          404:'原会话已不可用。'
+        })[response.status] || '本地历史暂时不可用。')
+        error.status = response.status
+        throw error
+      }
+      return response.json()
+    }
+
     function apply(ctx) {
-      const threads = new Map()
+      const books = new Map()
       const listeners = new Set()
       const controllers = new Set()
       let version = 0
       function publish() { version++; for (const fn of listeners) fn() }
       function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) }
       const active = () => ctx.sidebarRight.commandTarget(null)?.sessionId
+      const selected = book => book?.threads.find(t => t.id === book.selected)
+      const current = thread => thread && active() === thread.sessionId && selected(books.get(thread.sessionId)) === thread
+      function load(sessionId) {
+        let book = books.get(sessionId)
+        if (book) return book.ready
+        book = {sessionId, threads:[], loading:true, revision:null}
+        books.set(sessionId,book)
+        book.ready = historyRequest({sessionId}).then(({revision, history}) => {
+          book.revision = revision
+          if (history) {
+            book.selected = history.selected
+            book.threads = history.threads
+            for (const thread of book.threads) thread.sessionId = sessionId
+          }
+        }).catch(e => { book.loadError = e.message }).finally(() => {
+          book.loading = false
+          publish()
+        }).then(() => book)
+        return book.ready
+      }
+      // One writer per session. Edits during a write are coalesced into the next revision.
+      async function flush(book, keepalive = false) {
+        clearTimeout(book.timer)
+        if (book.saving || !book.dirty || book.conflict || book.loadError) return
+        book.saving = true
+        book.error = ''
+        try {
+          while (book.dirty) {
+            book.dirty = false
+            const {revision} = await historyRequest({
+              sessionId: book.sessionId, revision: book.revision, history:serialize(book)
+            }, keepalive)
+            book.revision = revision
+          }
+        } catch (e) {
+          book.error = e.message
+          book.conflict = e.status === 409
+          book.dirty = true
+        } finally {
+          book.saving = false
+          publish()
+        }
+      }
+      function save(book, debounce = false) {
+        book.dirty = true
+        clearTimeout(book.timer)
+        if (debounce) book.timer = setTimeout(() => flush(book), 300)
+        else void flush(book)
+        publish()
+      }
+      function persist(thread, debounce = false) {
+        const book = books.get(thread.sessionId)
+        if (!book?.threads.includes(thread)) return
+        thread.updatedAt = Date.now()
+        save(book, debounce)
+      }
+      function flushPending() {
+        for (const book of books.values()) if (book.dirty) void flush(book, true)
+      }
+      window.addEventListener('pagehide', flushPending)
       const actions = document.createElement('button')
       actions.className = 'sidelens-action'
       actions.hidden = true
@@ -34,7 +120,7 @@ window.__ModuleLoader__.load({
         }
         .sidelens-panel {
           box-sizing:border-box;display:flex;flex-direction:column;
-          min-height:0;height:100%;padding:14px 16px 16px;gap:14px;
+          min-height:0;height:100%;padding:8px 14px 14px;gap:10px;overflow:auto;
           color:var(--ink);overflow-wrap:anywhere;
           background:linear-gradient(180deg,#47baff0b,transparent 35%,#47baff08);
         }
@@ -84,12 +170,66 @@ window.__ModuleLoader__.load({
           color:var(--ink);background:var(--foam);box-shadow:inset 0 0 0 1px var(--edge);
         }
         .sidelens-panel form button[type=submit] {order:1}
-        .sidelens-panel form button[type=submit]::after {content:'↑';margin-left:7px;font-size:15px}
+        .sidelens-panel>form button[type=submit]::after {content:'↑';margin-left:7px;font-size:15px}
         .sidelens-panel form button:enabled:hover,.sidelens-action:hover,.sidelens-question:hover {
           background:#005f9e;color:white;
         }
         .sidelens-panel form button:disabled {cursor:default;opacity:.55}
         .sidelens-panel ::selection {background:#199ae947}
+        .sidelens-bar,.sidelens-panel [role=status] {
+          display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+        }
+        .sidelens-btn,.sidelens-resume {
+          color:inherit;background:transparent;border:0;cursor:pointer;font:inherit;
+          padding:6px 10px;border-radius:12px;transition:background .15s;
+        }
+        .sidelens-btn {
+          font-size:13px;font-weight:500;display:inline-flex;gap:6px;align-items:center;justify-content:center;
+        }
+        .sidelens-btn:hover,.sidelens-resume:hover {background:var(--foam)}
+        .sidelens-btn.primary,.sidelens-btn.danger {background:var(--sea);color:white;padding-inline:16px}
+        .sidelens-btn.danger {background:#b63040}
+        .sidelens-btn:is(.primary,.danger):hover {filter:brightness(.92)}
+        .sidelens-panel :is(button,input):focus-visible {outline:2px solid #269be1;outline-offset:-2px}
+        .sidelens-panel small {font-size:12px;color:color-mix(in srgb,var(--ink) 76%,transparent)}
+        .sidelens-panel [role=alert],.sidelens-preview {
+          padding:12px;border-radius:16px;background:var(--foam);font-size:13px;
+        }
+        .sidelens-panel .sidelens-preview {flex:none;border:1px solid var(--edge);display:grid;gap:8px}
+        .sidelens-diff {
+          max-height:19vh;overflow:auto;white-space:pre-wrap;user-select:text;
+          background:var(--dsw-alias-bg-layer-1,#fff);padding:10px;border-radius:10px;
+        }
+        .sidelens-diff mark {color:var(--ink);background:#13a8fb36}
+        .sidelens-confirm>div {display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+        .sidelens-history {display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+        .sidelens-history input {
+          width:100%;min-width:0;border-radius:14px;box-sizing:border-box;font:inherit;
+          padding:8px 12px;background:transparent;color:inherit;border:1px solid var(--edge)
+        }
+        .sidelens-rows {overflow:auto;flex:1;scrollbar-width:thin}
+        .sidelens-rows>[data-sidelens-thread] {
+          display:flex;align-items:center;gap:2px;padding:4px;border-radius:16px;margin-bottom:5px;
+        }
+        .sidelens-rows>[aria-current=true] {background:var(--foam)}
+        .sidelens-rows form {flex:1;min-width:0}
+        .sidelens-rows .sidelens-btn {padding:8px}
+        .sidelens-resume {display:grid;gap:2px;min-width:0;flex:1;text-align:left}
+        .sidelens-resume>*,.sidelens-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .sidelens-resume>b,.sidelens-title {font-weight:600}
+        .sidelens-resume>span {font-size:13px}
+        .sidelens-panel:has(.sidelens-preview)>blockquote {max-height:10vh}
+        .sidelens-panel:has(.sidelens-preview)>form {display:none}
+        .sidelens-bar .sidelens-count {
+          display:inline-block;padding:0 6px;background:var(--foam);border-radius:10px;font-size:12px;
+        }
+        .sidelens-bar .sidelens-btn {gap:6px}
+        .sidelens-panel>.sidelens-bar {min-height:34px}
+        .sidelens-panel [role=status]>.sidelens-btn {margin-left:auto;background:var(--foam)}
+        .sidelens-panel [role=status]>.sidelens-btn:hover {background:var(--sea);color:white}
+        @media (prefers-reduced-motion:reduce) {
+          .sidelens-panel button,.sidelens-panel form {transition:none}
+        }
       `
       document.head.append(style)
       document.body.append(actions)
@@ -109,19 +249,13 @@ window.__ModuleLoader__.load({
         const answer = start.closest('[data-sidelens-answer]')
         let run
         if (answer && answer === end.closest('[data-sidelens-answer]')) {
-          const thread = threads.get(sessionId)
+          const book = books.get(sessionId)
+          const thread = selected(book)
           if (!thread || answer.dataset.sidelensAnswer !== thread.id) return
           actions.textContent = '带回主线'
           run = () => {
-            if (active() !== sessionId || threads.get(sessionId) !== thread || !answer.isConnected) return
-            const shell = ctx.conversation.input.shell(sessionId)
-            const { detectText, clipboardText } = shell.projection
-            const at = detectText.length
-            const separator = !at || clipboardText.endsWith('\n') ? '' : '\n'
-            const span = { ...shell.actions.captureInsertion(), start: at, end: at }
-            const added = shell.actions.insertText(separator + text, span)
-            thread.notice = added ? '已追加到主线草稿' : '草稿正忙，请稍后重试'
-            publish()
+            if (!current(thread) || !answer.isConnected || book.browsing) return
+            preview(book, thread, text.replace(/[\uE100-\uE11D\uFFFC]/gu,''))
           }
         } else {
           const node = start.closest('[data-chat-node-key]')
@@ -139,34 +273,98 @@ window.__ModuleLoader__.load({
         actions.style.left = Math.max(4, Math.min(innerWidth - 100, rect.left)) + 'px'
         actions.style.top = Math.max(4, Math.min(innerHeight - 38, rect.bottom + 4)) + 'px'
         actions.hidden = false
-        actions.onclick = () => { hide(); run(); sel.removeAllRanges() }
+        const action = () => {
+          if (actions.onclick !== action) return
+          hide(); run(); sel.removeAllRanges()
+        }
+        actions.onclick = action
       }
 
-      function open(sessionId, seq, quote, questionCard = false) {
+      function preview(book, thread, text, changed = false) {
+        if (!text.trim()) return
+        const shell = ctx.conversation.input.shell(thread.sessionId)
+        const { detectText, clipboardText } = shell.projection
+        const start = detectText.length
+        const separator = !start || clipboardText.endsWith('\n') ? '' : '\n'
+        book.preview = { shell, text, before:clipboardText, suffix:separator + text, changed,
+          span:{...shell.actions.captureInsertion(), start, end:start} }
+        thread.notice = ''
+        publish()
+      }
+
+      function append(book, thread, plan) {
+        if (!current(thread) || book.browsing || book.preview !== plan) return
+        const shell = ctx.conversation.input.shell(thread.sessionId)
+        if (shell !== plan.shell || shell.actions.captureInsertion().draftRev !== plan.span.draftRev ||
+            shell.projection.clipboardText !== plan.before) {
+          preview(book, thread, plan.text, true)
+          return
+        }
+        if (!shell.actions.insertText(plan.suffix, plan.span)) {
+          thread.notice = '草稿正忙，请稍后重试'
+        } else {
+          book.preview = null
+          const {draftRev} = shell.actions.captureInsertion()
+          book.undo = {thread, shell, draftRev, start:plan.span.start, suffix:plan.suffix}
+          thread.notice = '已追加到主线草稿'
+        }
+        publish()
+      }
+
+      function undo(book, record) {
+        const {thread, shell, draftRev, start, suffix} = record
+        if (!current(thread) || book.browsing || book.undo !== record) return
+        const live = ctx.conversation.input.shell(thread.sessionId)
+        if (live !== shell || live.actions.captureInsertion().draftRev !== draftRev ||
+            live.projection.detectText.slice(start) !== suffix) {
+          thread.notice = '主线草稿已变动，无法安全撤销'
+        } else if (!live.actions.insertText('',{draftRev,start,end:start+suffix.length})) {
+          thread.notice = '草稿正忙，请稍后重试'
+          publish()
+          return
+        } else thread.notice = '已撤销上次追加'
+        book.undo = null
+        publish()
+      }
+
+      function activate(book, thread) {
+        hide()
+        book.preview = null
+        book.browsing = false
+        if (book.selected === thread.id) return publish()
+        book.selected = thread.id
+        save(book)
+      }
+      function createThread(book, seq, quote, questionCard) {
+        const thread = { id:crypto.randomUUID(), sessionId:book.sessionId, seq, quote, questionCard,
+          turns:[], draft:'', title:'', updatedAt:Date.now(), background:null }
+        book.threads.unshift(thread)
+        return thread
+      }
+      async function open(sessionId, seq, quote, questionCard = false) {
+        const book = await load(sessionId)
         const target = ctx.sidebarRight.commandTarget(null)
         if (target?.sessionId !== sessionId) return
-        const prev = threads.get(sessionId)
-        if (prev?.seq !== seq || prev.quote !== quote) {
-          prev?.abort?.abort()
-          threads.set(sessionId, { id: crypto.randomUUID(), sessionId, seq, quote, questionCard,
-            turns: [], draft: '', background: null, busy: false, notice: '' })
-        }
+        const matches = t => t.seq === seq && t.quote === quote && t.questionCard === questionCard
+        const thread = book.threads.find(t => t.id === book.selected && matches(t)) || book.threads.find(matches)
+        activate(book, thread || createThread(book, seq, quote, questionCard))
         ctx.sidebarRight.openTabFromTarget(kind, target)
-        publish()
-        requestAnimationFrame(() => document.querySelector('.sidelens-panel textarea')?.focus())
+        requestAnimationFrame(() => {
+          if (active() === sessionId) document.querySelector('.sidelens-panel textarea')?.focus()
+        })
       }
 
       async function send(thread, project = false) {
         const question = thread.draft.trim() || (project ? '请查项目，核实这段讨论。' : '')
-        if (!question || thread.busy || active() !== thread.sessionId) return
+        if (!question || thread.busy || !current(thread)) return
         const abort = new AbortController()
         thread.abort = abort
         controllers.add(abort)
         const turns = thread.turns.filter(t => t.complete).map(({question, answer}) => ({question, answer}))
-        const turn = { question, answer: '', complete: false }
+        const turn = { question, answer: '', complete: false, project }
         thread.turns.push(turn)
         Object.assign(thread, { busy: true, draft: '', notice: '' })
-        publish()
+        persist(thread)
         try {
           const response = await fetch('/api/sidelens/chat', { method: 'POST', signal: abort.signal,
             headers: { 'content-type': 'application/json' },
@@ -184,7 +382,10 @@ window.__ModuleLoader__.load({
             for (const line of lines) {
               const frame = JSON.parse(line)
               if (frame.error) throw new Error(frame.error)
-              if (frame.background) thread.background = frame.background
+              if (frame.background && !thread.background) {
+                thread.background = frame.background
+                persist(thread)
+              }
               if (frame.text) turn.answer += frame.text
               if (frame.done) turn.complete = true
               publish()
@@ -197,13 +398,107 @@ window.__ModuleLoader__.load({
         } finally {
           controllers.delete(abort)
           thread.busy = false
-          publish()
+          persist(thread)
         }
+      }
+
+      const button = (label, onClick, attrs = {}) =>
+        h('button', {type:'button', className:'sidelens-btn', onClick, ...attrs}, label)
+      const icon = path => h('svg', {width:16,height:16,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',
+        strokeWidth:1.8, strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:path}))
+      const tool = (name, path, fn) => button(icon(path),fn,{'aria-label':name,title:name})
+
+      function History({ book }) {
+        const [query, search] = React.useState('')
+        const [edit, setEdit] = React.useState(null)
+        const [remove, setRemove] = React.useState(null)
+        const keyword = query.trim().toLowerCase()
+        const rows = book.threads.filter(t => !keyword ||
+          [t.title,t.quote,t.draft].some(s => s.toLowerCase().includes(keyword)) ||
+          t.turns.some(r => r.question.toLowerCase().includes(keyword) || r.answer.toLowerCase().includes(keyword)))
+          .sort((a,b) => b.updatedAt-a.updatedAt)
+        function discard() {
+          if (active() !== book.sessionId || !book.browsing) return
+          const deleted = book.threads.filter(t => remove === 'all' || t === remove)
+          for (const t of deleted) t.abort?.abort()
+          book.threads = book.threads.filter(t => !deleted.includes(t))
+          if (deleted.includes(book.undo?.thread)) book.undo = null
+          if (!selected(book)) book.selected = book.threads[0]?.id
+          if (!book.threads.length) book.browsing = false
+          setRemove(null)
+          save(book)
+        }
+        return h('div',{className:'sidelens-history'},
+          h('div',{className:'sidelens-bar'},
+            button([h('span',{key:'arrow','aria-hidden':true},'‹'),'返回旁聊'],() => {book.browsing=false;publish()}),
+            button('清空历史',()=>setRemove('all'))),
+          h('input',{type:'search','aria-label':'搜索旁聊',placeholder:'搜索引用、提问和回答',value:query,
+            onChange:e => search(e.target.value)}),
+          remove && h('div',{role:'alert',className:'sidelens-confirm'},
+            remove === 'all' ? '删除当前主会话的全部旁聊和未发问题？' :
+              '删除这条旁聊和未发问题？「' + (remove.title || remove.quote).slice(0,40) + '」',
+            h('div',null,button('取消',()=>setRemove(null)),button('确认删除',discard,{className:'sidelens-btn danger'}))),
+          h('div',{className:'sidelens-rows'},!rows.length && '没有匹配的旁聊',
+            rows.map(t => h('div', {key:t.id, 'data-sidelens-thread':t.id, 'aria-current':t.id === book.selected},
+              edit === t ? h('form',{onSubmit:e=>{
+                e.preventDefault()
+                t.title = e.currentTarget.elements.titleText.value.trim()
+                setEdit(null)
+                save(book)
+              }},
+                h('input',{name:'titleText',autoFocus:true,'aria-label':'旁聊名称',maxLength:60,defaultValue:t.title,
+                  placeholder:'留空使用引用原文'}),
+                h('div',null,button('取消',()=>setEdit(null)),h('button',{type:'submit'},'保存名称')))
+              : h(React.Fragment,null,
+                button(h(React.Fragment,null,
+                  h('b',null,t.title || t.quote),
+                  h('span',null,t.title ? t.quote : t.draft || t.turns.at(-1)?.question || '还没有提问'),
+                  h('small',null,[t.id === book.selected && '当前', t.busy ? '生成中' : t.draft ? '有草稿' : '',
+                    t.turns.length+' 轮', new Date(t.updatedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})]
+                    .filter(Boolean).join(' · '))),
+                ()=>activate(book,t),{className:'sidelens-resume'}),
+                tool('重命名旁聊','M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4',()=>setEdit(t)),
+                tool('删除旁聊','M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',()=>setRemove(t)))))),
+          h('small',null,'历史保存在本机 DSH 中，仅显示当前主会话的旁聊。'))
+      }
+
+      function Preview({book, thread, plan}) {
+        const cancel = () => {book.preview=null;publish()}
+        return h('div',{className:'sidelens-preview',role:'region','aria-label':'回填预览',
+          onKeyDown:e=>{if(e.key==='Escape'){e.stopPropagation();cancel()}}},
+          h('div',{className:'sidelens-bar'}, h('b',null,'回填预览'), h('small',null,'仅追加，不发送')),
+          plan.changed && h('div',{role:'alert'},'主线草稿已变动，预览已更新，请重新确认。'),
+          h('div',{className:'sidelens-diff'},
+            plan.before && h('span',null,plan.before.length > 180 ? '…'+plan.before.slice(-180) : plan.before),
+            h('mark',null,plan.suffix)),
+          h('div',{className:'sidelens-bar'},button('取消',cancel),
+            thread.busy && button('停止生成',()=>thread.abort.abort()),
+            button('确认追加',()=>append(book,thread,plan),{className:'sidelens-btn primary'})))
       }
 
       function Panel({ sessionId }) {
         React.useSyncExternalStore(subscribe, () => version)
-        const thread = threads.get(sessionId)
+        const book = books.get(sessionId)
+        const thread = selected(book)
+        React.useEffect(()=>{
+          if (sessionId) void load(sessionId)
+          return () => {
+            const old = books.get(sessionId)
+            if (old) {
+              old.preview = null
+              if (old.dirty) void flush(old)
+            }
+          }
+        },[sessionId])
+        const error = book?.loadError || book?.error
+        return h('div', {className:'sidelens-panel',
+          'data-saved':Boolean(book && !book.loading && !book.dirty && !book.saving && !error)},
+          error && h('div',{role:'alert'},'历史未保存。',error,
+            !book.loadError && !book.conflict && button('重试',()=>flush(book))),
+          book?.loading ? '正在读取旁聊…' : !thread ? '选中主对话中的一句话，点击「问旁研」。'
+            : book.browsing ? h(History,{key:sessionId,book}) : h(Chat,{key:thread.id,book,thread}))
+      }
+      function Chat({book, thread}) {
         const input = React.useRef(null)
         const history = React.useRef(null)
         const following = React.useRef(true)
@@ -222,20 +517,34 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           if (!event.repeat) void send(thread)
         }
-        React.useEffect(() => { if (thread) input.current?.focus() }, [thread])
-        if (!thread) return h('div', {className:'sidelens-panel'}, '选中主对话中的一句话，点击「问旁研」。')
-        return h('div', {className:'sidelens-panel'},
+        const record = book.undo
+        React.useEffect(() => {
+          if (current(thread) && !book.preview && !document.activeElement?.isContentEditable) input.current?.focus()
+        }, [thread])
+        return h(React.Fragment,null,
+          h('div',{className:'sidelens-bar'},
+            button(h(React.Fragment,null,icon('M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2'),'旁聊历史',
+              h('span',{className:'sidelens-count'},book.threads.length)),
+              ()=>{ hide();book.preview=null;book.browsing=true;publish() },{'aria-label':'旁聊历史'}),
+            !book.error && !book.loadError && h('small',null,book.dirty || book.saving ? '保存中…' : '已保存到本机'),
+            button(h(React.Fragment,null,icon('M12 5v14M5 12h14'),'另开旁聊'),()=>{
+              if (current(thread)) activate(book,createThread(book,thread.seq,thread.quote,thread.questionCard))
+            },{title:'围绕同一引用开启独立讨论'})),
+          thread.title && h('b',{className:'sidelens-title'},thread.title),
           h('blockquote', null, thread.quote),
           h('section', {ref:history, onScroll:e => {
             const list = e.currentTarget
             following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24
           }}, thread.turns.map((t,i) => h('article', {key:i},
             h('strong', null, t.question), h('div', {'data-sidelens-answer':thread.id},
-              t.answer && h(MarkdownText, {text:t.answer, labels, streaming:thread.busy && t === last}))))),
-          h('div', {role:'status'}, thread.notice || (thread.busy ? '正在回答…' : '')),
+              t.answer && h(MarkdownText, {text:t.answer, labels, streaming:thread.busy && t === last})),
+              !t.complete && !(thread.busy && t === last) && h('small',null,'未完成 · 不参与后续追问')))),
+          h('div', {role:'status'}, thread.notice || (thread.busy ? '正在回答…' : ''),
+            record?.thread === thread && !book.preview && button('撤销追加',()=>undo(book,record))),
+          book.preview && h(Preview,{book,thread,plan:book.preview}),
           h('form', {onSubmit:e => { e.preventDefault(); void send(thread) }},
             h('textarea', {ref:input, onKeyDown, 'aria-label':'旁研问题', placeholder:'针对引用追问…', value:thread.draft,
-              onChange:e => { thread.draft = e.target.value; publish() }}),
+              onChange:e => { thread.draft = e.target.value; persist(thread,true) }}),
             h('div', null,
               thread.busy
                 ? h('button', {key:'stop', type:'button', onClick:event => {
@@ -277,6 +586,8 @@ window.__ModuleLoader__.load({
       attachQuestionButtons()
       document.addEventListener('selectionchange', selectionChanged)
       ctx.effect(() => () => {
+        window.removeEventListener('pagehide', flushPending)
+        flushPending()
         document.removeEventListener('selectionchange', selectionChanged)
         observer.disconnect()
         document.querySelectorAll('.sidelens-question').forEach(b=>b.remove())
