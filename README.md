@@ -8,11 +8,15 @@
 
 ```powershell
 $dsh = 'D:\APPS\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
-& $dsh plugin --profile web add (Resolve-Path '.\dsh-sidelens-0.1.0.tgz').Path
+& $dsh plugin --profile web add (Resolve-Path '.\dsh-sidelens-0.1.1.tgz').Path
 & $dsh web --no-open
 ```
 
 打开终端打印的访问地址，选择要讨论的项目工作区。已有 Web 宿主需要重启。使用实际服务时先在 DSH 中配置可用的默认模型。若从源码检出，先执行 `npm pack` 生成同名安装包。
+
+## v0.1.1 操作提示
+
+右栏采用海洋蓝配色和圆角卡片，回答支持 Markdown 和代码块。按 Enter 发送追问，Shift+Enter 换行。生成时，回答会自动滚动到底部。向上翻阅时暂停跟随，回到底部后恢复。点击「停止生成」可取回问题并修改。
 
 ## 两分钟演示
 
@@ -42,7 +46,7 @@ npm test
 npm run e2e
 ```
 
-浏览器测试自动连接最近一次启动的测试宿主。三个 PASS 分别对应普通旁聊与草稿、查项目、选择题。结束后在启动宿主的终端按 Ctrl+C。测试包不随插件归档分发。
+浏览器测试自动连接最近一次启动的测试宿主。四个 PASS 分别对应普通旁聊与草稿、回答渲染和交互、查项目、选择题。结束后在启动宿主的终端按 Ctrl+C。测试包不随插件归档分发。
 
 ## 接口与行为
 
@@ -55,11 +59,4 @@ npm run e2e
 
 ## 验证范围
 
-真实 DSH Web + 本地可控模型已覆盖本地包安装、选区引用、流式首段、连续追问、上下文截止、跨会话迟到响应和旧回填动作、已有草稿末尾追加、工作区读取与依据路径、真实选择题导入。单元测试还覆盖内容搜索和目录越界。外部供应商的实际生成、Desktop 原生窗口及其他 DSH 版本仍待验证。
-
-## 参考
-
-独立实现宿主、客户端和交互设计。核对了以下固定提交的 README、宿主及客户端入口和 MIT 许可证。
-
-- [AHGGG/dsh-side-chat @ 43d328e](https://github.com/AHGGG/dsh-side-chat/tree/43d328ec30b038ab2524261420611cc480a49942) 提供了选区提问和固定背景的参考。
-- [heartmove/dsh-side-chat @ dd9dbb4](https://github.com/heartmove/dsh-side-chat/tree/dd9dbb481cce16128a9e39966ae5e744e422160d) 提供了独立 Agent、选择题讨论和结论回填的参考。
+v0.1.1 在真实 DSH Web 和本地可控模型下已覆盖本地包安装、选区引用、流式首段、连续追问、上下文截止、跨会话迟到响应和旧回填动作、已有草稿末尾追加、Markdown 和代码块、键盘操作、滚动跟随与停止生成、工作区读取与依据路径、真实选择题导入。单元测试还覆盖内容搜索和目录越界。外部供应商的实际生成、Desktop 原生窗口及其他 DSH 版本仍待验证。

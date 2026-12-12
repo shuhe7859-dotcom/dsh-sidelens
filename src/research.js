@@ -81,7 +81,7 @@ export async function* investigate(ctx, cwd, options) {
       answer ||= blocks.filter(b=>b.type==='text').map(b=>b.text).join('')
       if (!answer.trim()) throw new Error('研究助手未返回结论')
       const paths = [...workspace.evidence]
-      yield {text:answer + '\n\n' + (paths.length ? '查阅依据\n' + paths.join('\n') : '本次未取得文件内容依据。')}
+      yield {text:answer + '\n\n' + (paths.length ? '查阅依据\n\n' + paths.map(file => '- `' + file.replaceAll('`','') + '`').join('\n') : '本次未取得文件内容依据。')}
       yield {done:true}
       return
     }

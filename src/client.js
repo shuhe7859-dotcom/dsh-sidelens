@@ -3,6 +3,12 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const labels = {
+      code: { copyLabel:'复制', copiedLabel:'已复制',
+        toolbarLabels:{codeLabel:'代码',wrapLabel:'自动换行',unwrapLabel:'取消换行'} },
+      footnotes:'脚注'
+    }
     const kind = 'sidelens'
     const id = 'dsh-sidelens'
 
@@ -19,16 +25,71 @@ window.__ModuleLoader__.load({
       actions.hidden = true
       const style = document.createElement('style')
       style.textContent = `
-        .sidelens-action,.sidelens-panel button{font:inherit;cursor:pointer;border:0;border-radius:6px;padding:6px 12px}
-        .sidelens-action,.sidelens-panel button[type=submit]{background:#205d52;color:white}
-        .sidelens-action{position:fixed;z-index:10000;box-shadow:0 2px 10px #0003}
-        .sidelens-panel{box-sizing:border-box;height:100%;min-height:0;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary);padding:16px;gap:12px;font:14px/1.55 system-ui}
-        .sidelens-panel blockquote{margin:0;border-inline-start:3px solid #589887;padding:5px 10px;max-height:26vh;overflow:auto;background:#55887512;white-space:pre-wrap}
-        .sidelens-panel section{flex:1;min-height:0;overflow:auto}
-        .sidelens-panel article{margin:0 0 18px;overflow-wrap:anywhere;white-space:pre-wrap}
-        .sidelens-panel article strong{display:block;margin:0 0 6px;color:var(--dsw-alias-label-secondary)}
-        .sidelens-panel form{display:grid;gap:8px}.sidelens-panel textarea{resize:vertical;box-sizing:border-box;width:100%;min-height:64px;background:transparent;color:inherit;border:1px solid #8887;border-radius:7px;padding:8px}
-        .sidelens-panel button:disabled{opacity:.5;cursor:default}
+        .sidelens-panel,.sidelens-action,.sidelens-question {
+          --sea:#0072bc;
+          --foam:color-mix(in srgb,#39adff 11%,var(--dsw-alias-bg-layer-1,#fff));
+          --ink:color-mix(in srgb,#138dde 25%,var(--dsw-alias-label-primary,#102e43));
+          --edge:color-mix(in srgb,#1a97df 24%,transparent);
+          font:14px/1.7 var(--dsw-font-family,system-ui);
+        }
+        .sidelens-panel {
+          box-sizing:border-box;display:flex;flex-direction:column;
+          min-height:0;height:100%;padding:14px 16px 16px;gap:14px;
+          color:var(--ink);overflow-wrap:anywhere;
+          background:linear-gradient(180deg,#47baff0b,transparent 35%,#47baff08);
+        }
+        .sidelens-panel > blockquote {
+          margin:0;padding:12px 16px 12px 40px;position:relative;
+          background:var(--foam);border:0;border-radius:16px;
+          max-height:25vh;overflow:auto;white-space:pre-wrap;
+        }
+        .sidelens-panel > blockquote::before {
+          content:'“';position:absolute;left:13px;top:9px;
+          color:#2397df;font: bold 32px/1 Georgia,serif;
+        }
+        .sidelens-panel > section {flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+        .sidelens-panel article {margin:4px 2px 24px;white-space:pre-wrap}
+        .sidelens-panel article > strong {
+          display:block;width:fit-content;max-width:88%;box-sizing:border-box;
+          text-wrap:pretty;margin:0 0 16px auto;padding:10px 15px;font-weight:500;
+          background:color-mix(in srgb,#1594ef 17%,var(--dsw-alias-bg-layer-1,#fff));
+          color:var(--ink);border-radius:18px 18px 6px 18px;
+        }
+        .sidelens-panel [data-sidelens-answer] {white-space:normal;padding:0 6px;line-height:1.85;user-select:text}
+        .sidelens-panel [role=status] {padding:0 6px;font-size:13px;color:var(--ink)}
+        .sidelens-panel [role=status]:empty {display:none}
+        .sidelens-panel form {
+          display:grid;gap:8px;background:var(--dsw-alias-bg-layer-1,#fff);
+          border:1px solid var(--edge);border-radius:21px;padding:12px;
+          box-shadow:0 4px 18px #006caf0d;
+          transition:border-color .16s,box-shadow .16s;
+        }
+        .sidelens-panel form:focus-within {
+          border-color:#339fe6;box-shadow:0 0 0 3px #259ceb18,0 5px 20px #006caf0d;
+        }
+        .sidelens-panel textarea {
+          resize:none;box-sizing:border-box;width:100%;min-height:60px;padding:2px 5px;
+          background:transparent;color:inherit;caret-color:#168dd8;font:inherit;
+          border:0;outline:none;box-shadow:none;
+        }
+        .sidelens-panel textarea::placeholder {color:color-mix(in srgb,var(--ink) 66%,transparent)}
+        .sidelens-panel form>div {display:flex;gap:8px;justify-content:space-between;align-items:center}
+        .sidelens-action,.sidelens-question,.sidelens-panel form button {
+          cursor:pointer;border:0;border-radius:999px;padding:7px 15px;
+          font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;
+          background:var(--sea);color:white;transition:background .16s,box-shadow .16s;
+        }
+        .sidelens-action {position:fixed;z-index:10000;box-shadow:0 4px 14px #005c9333;padding-inline:12px}
+        .sidelens-question,.sidelens-panel form button[type=button] {
+          color:var(--ink);background:var(--foam);box-shadow:inset 0 0 0 1px var(--edge);
+        }
+        .sidelens-panel form button[type=submit] {order:1}
+        .sidelens-panel form button[type=submit]::after {content:'↑';margin-left:7px;font-size:15px}
+        .sidelens-panel form button:enabled:hover,.sidelens-action:hover,.sidelens-question:hover {
+          background:#005f9e;color:white;
+        }
+        .sidelens-panel form button:disabled {cursor:default;opacity:.55}
+        .sidelens-panel ::selection {background:#199ae947}
       `
       document.head.append(style)
       document.body.append(actions)
@@ -54,9 +115,11 @@ window.__ModuleLoader__.load({
           run = () => {
             if (active() !== sessionId || threads.get(sessionId) !== thread || !answer.isConnected) return
             const shell = ctx.conversation.input.shell(sessionId)
-            const at = shell.projection.detectText.length
+            const { detectText, clipboardText } = shell.projection
+            const at = detectText.length
+            const separator = !at || clipboardText.endsWith('\n') ? '' : '\n'
             const span = { ...shell.actions.captureInsertion(), start: at, end: at }
-            const added = shell.actions.insertText((at ? '\n\n' : '') + text, span)
+            const added = shell.actions.insertText(separator + text, span)
             thread.notice = added ? '已追加到主线草稿' : '草稿正忙，请稍后重试'
             publish()
           }
@@ -114,6 +177,7 @@ window.__ModuleLoader__.load({
           let pending = ''
           for (;;) {
             const { value, done } = await reader.read()
+            abort.signal.throwIfAborted()
             if (done) break
             const lines = (pending + value).split('\n')
             pending = lines.pop()
@@ -128,7 +192,7 @@ window.__ModuleLoader__.load({
           }
           if (!turn.complete) throw new Error('连接已中断')
         } catch (error) {
-          thread.notice = error.message
+          thread.notice = abort.signal.aborted ? '已停止生成' : error.message
           thread.draft ||= question
         } finally {
           controllers.delete(abort)
@@ -141,18 +205,44 @@ window.__ModuleLoader__.load({
         React.useSyncExternalStore(subscribe, () => version)
         const thread = threads.get(sessionId)
         const input = React.useRef(null)
+        const history = React.useRef(null)
+        const following = React.useRef(true)
+        const last = thread?.turns.at(-1)
+        React.useLayoutEffect(() => {
+          following.current = true
+        }, [thread, last])
+        React.useLayoutEffect(() => {
+          const list = history.current
+          if (list && following.current) list.scrollTop = list.scrollHeight
+        }, [thread, last, last?.answer, thread?.busy])
+        function onKeyDown(event) {
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (!event.repeat) void send(thread)
+        }
         React.useEffect(() => { if (thread) input.current?.focus() }, [thread])
         if (!thread) return h('div', {className:'sidelens-panel'}, '选中主对话中的一句话，点击「问旁研」。')
         return h('div', {className:'sidelens-panel'},
           h('blockquote', null, thread.quote),
-          h('section', null, thread.turns.map((t,i) => h('article', {key:i},
-            h('strong', null, t.question), h('div', {'data-sidelens-answer':thread.id}, t.answer)))),
+          h('section', {ref:history, onScroll:e => {
+            const list = e.currentTarget
+            following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24
+          }}, thread.turns.map((t,i) => h('article', {key:i},
+            h('strong', null, t.question), h('div', {'data-sidelens-answer':thread.id},
+              t.answer && h(MarkdownText, {text:t.answer, labels, streaming:thread.busy && t === last}))))),
           h('div', {role:'status'}, thread.notice || (thread.busy ? '正在回答…' : '')),
           h('form', {onSubmit:e => { e.preventDefault(); void send(thread) }},
-            h('textarea', {ref:input, 'aria-label':'旁研问题', placeholder:'针对引用追问…', value:thread.draft,
+            h('textarea', {ref:input, onKeyDown, 'aria-label':'旁研问题', placeholder:'针对引用追问…', value:thread.draft,
               onChange:e => { thread.draft = e.target.value; publish() }}),
             h('div', null,
-              h('button', {type:'submit', disabled:thread.busy || !thread.draft.trim()}, '发送追问'),
+              thread.busy
+                ? h('button', {key:'stop', type:'button', onClick:event => {
+                    event.preventDefault()
+                    thread.abort.abort()
+                  }}, '停止生成')
+                : h('button', {type:'submit', disabled:!thread.draft.trim()}, '发送追问'),
               h('button', {type:'button', disabled:thread.busy, onClick:()=>void send(thread,true)}, '查项目'))))
       }
       function attachQuestionButtons() {

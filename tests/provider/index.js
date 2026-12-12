@@ -33,6 +33,9 @@ async function* stream(options) {
     return
   }
   const parts = research ? [last.content[0].text] : side ? ['先看选区。','这条结论可以带回主线。','随后继续讨论。'] : ['主线原文：','普通追问使用固定背景。']
+  if (side && last.content[0].text.startsWith('排版测试')) {
+    parts.splice(0, parts.length, '**要点**\n\n' + '滚动示例\n\n'.repeat(45), '```js\nlet example = 1\n```', '\n\n结束')
+  }
   yield {type:'block-start', index:0, blockType:'text'}
   for (const text of parts) {
     yield {type:'text-delta', index:0, text}
