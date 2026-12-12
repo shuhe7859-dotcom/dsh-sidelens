@@ -1,0 +1,10 @@
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.env.SIDELENS_TEST_DOCUMENTS
+- id: agent-default-model
+  config:
+    provider: sidelens-test
+    model: fixture
+- insert:
+    - id: sidelens-test-provider
+      name: sidelens-test-provider
