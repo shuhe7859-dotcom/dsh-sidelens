@@ -10,7 +10,7 @@ const log = await readFile(path.join(root,'server.log'),'utf8')
 const url = log.match(/dsh web: (http:\/\/[^\s]+)/)?.[1]
 if (!url) throw new Error('请先运行 README 中的独立测试宿主命令')
 
-const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+const browser = await chromium.launch({...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'}),
   headless:true, args:['--disable-background-networking']})
 const page = await browser.newPage({viewport:{width:1440,height:960},locale:'zh-CN'})
 const errors = []

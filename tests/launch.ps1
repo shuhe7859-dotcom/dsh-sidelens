@@ -3,9 +3,20 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 if (!$Dsh) {
     $cmd = Get-Command dsh.cmd -ErrorAction SilentlyContinue
-    $Dsh = if ($cmd) { $cmd.Source } else { 'D:\APPS\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd' }
+    if ($cmd) { $Dsh = $cmd.Source }
+    elseif ($IsWindows) {
+        $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        $Dsh = Get-ItemProperty -Path "HKCU:\$key","HKLM:\$key" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'DeepSeek Harness*' -and $_.InstallLocation } |
+            ForEach-Object { Join-Path $_.InstallLocation 'resources/runtime/cli/bin/dsh.cmd' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+    }
 }
-if (!(Test-Path $Dsh)) { throw '请设置 DSH_CLI 为 0.2.0-rc.2 的 dsh.cmd 绝对路径' }
+if (!$Dsh -or !(Test-Path -LiteralPath $Dsh -PathType Leaf)) {
+    throw '找不到 dsh.cmd。请将其所在目录加入 PATH，或通过 DSH_CLI 或 -Dsh 指定完整路径。'
+}
+$Dsh = (Resolve-Path -LiteralPath $Dsh).Path
 $lab = New-Item -ItemType Directory -Force .lab
 $env:npm_config_store_dir = Join-Path $lab.FullName 'store'
 $env:npm_config_cache = Join-Path $lab.FullName 'npm-cache'
