@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { checkHistory } from './history.e2e.js'
+import { checkControls } from './controls.e2e.js'
 
 const root = (await readFile('.lab/latest-run.txt','utf8')).trim()
 const log = await readFile(path.join(root,'server.log'),'utf8')
@@ -143,19 +144,38 @@ async function run() {
   assert.ok(draft.includes('Draft line one') && draft.includes('Edited late'))
   const mainTurns = await page.locator('[data-chat-flow-kind="user"]').count()
   const preview = panel.getByRole('region',{name:'回填预览'})
+  const addition = preview.getByRole('textbox',{name:'待追加内容',exact:true})
+  const existing = preview.locator('.sidelens-diff span')
   const confirm = panel.getByRole('button',{name:'确认追加'})
   const undo = panel.getByRole('button',{name:'撤销追加'})
+  const revised = 'PREVIEW_ONLY_REVISED 结论甲\n第二行补充'
+  const checked = new Set()
+  const leaks = []
+  function checkPreviewPrivacy(request) {
+    const route = new URL(request.url()).pathname
+    if (route !== '/api/sidelens/history' && route !== '/api/sidelens/chat') return
+    checked.add(route)
+    if (request.postData()?.includes('PREVIEW_ONLY_')) leaks.push(route)
+  }
+  page.on('request',checkPreviewPrivacy)
   async function plan() {
     await selectedText(reply,'这条结论可以带回主线')
     await page.getByRole('button',{name:'带回主线'}).click()
     await preview.waitFor()
-    assert.equal(await preview.locator('mark').textContent(),'\n这条结论可以带回主线')
+    assert.equal(await existing.textContent(),draft)
+    assert.equal(await addition.inputValue(),'这条结论可以带回主线')
     assert.equal(await plainDraft(),draft)
   }
   await plan()
-  await preview.getByText('取消').click()
+  await addition.fill('  \n  ')
+  assert.equal(await confirm.isDisabled(),true)
+  await addition.fill('PREVIEW_ONLY_CANCEL 改写第一行\n取消第二行')
+  assert.equal(await confirm.isEnabled(),true)
+  assert.equal(await plainDraft(),draft)
+  await preview.getByRole('button',{name:'取消',exact:true}).click()
   assert.equal(await plainDraft(),draft)
   await plan()
+  await addition.fill('PREVIEW_ONLY_STALE 仅属于会话 A')
   const oldConfirm = await confirm.elementHandle()
   await switchTo(b)
   await oldConfirm.evaluate(el=>el.click())
@@ -166,22 +186,26 @@ async function run() {
   assert.equal(await preview.count(),0)
   assert.equal(await plainDraft(),draft)
   await plan()
+  await addition.fill(revised)
+  assert.equal(await plainDraft(),draft)
   await capture('preview')
   await type(' changed')
   draft = await plainDraft()
   await confirm.click()
   await preview.getByText(/预览已更新/).waitFor()
+  assert.equal(await addition.inputValue(),revised)
+  assert.equal(await existing.textContent(),draft)
   assert.equal(await plainDraft(),draft)
   await confirm.click()
-  const appended = draft + '\n这条结论可以带回主线'
-  assert.equal(await plainDraft(),appended)
+  assert.equal(await plainDraft(),draft+'\n'+revised)
   await undo.click()
   assert.equal(await plainDraft(),draft)
   await plan()
   await confirm.click()
+  const appended = draft + '\n这条结论可以带回主线'
   assert.equal(await plainDraft(),appended)
   await capture('chat')
-  console.log('PASS 回填预览、取消、编辑后再次确认、精确撤销')
+  console.log('PASS 回填预览可编辑、拒绝空白、取消、多行改写、草稿变化后保留改写并再次确认、精确撤销')
   assert.equal(await page.locator('[data-chat-flow-kind="user"]').count(),mainTurns)
   const oldUndo = await undo.elementHandle()
   await switchTo(b)
@@ -206,6 +230,9 @@ async function run() {
   assert.equal(await field.inputValue(),'排版测试\n')
   await field.press('Enter')
   await reply.locator('strong,b').filter({hasText:'要点'}).waitFor({timeout:5000})
+  page.off('request',checkPreviewPrivacy)
+  assert.ok(checked.has('/api/sidelens/history') && checked.has('/api/sidelens/chat'))
+  assert.deepEqual(leaks,[],'预览中的编辑内容不得进入旁聊历史或后续追问')
   const list = panel.locator('section').first()
   await page.waitForFunction(()=>document.querySelector('.sidelens-panel section').scrollTop>0,undefined,{timeout:4000})
   await list.evaluate(el=>el.scrollTop=0)
@@ -226,6 +253,12 @@ async function run() {
   assert.deepEqual(research[0].tools,['search','read'])
   assert.ok(JSON.stringify(research[0].messages).includes('接着解释'))
   console.log('PASS 独立研究循环：只读工具、真实文件、既有问答和路径依据')
+  await panel.getByRole('button',{name:'重新查项目'}).click()
+  await panel.getByText('发送追问',{exact:true}).waitFor()
+  assert.match(await reply.innerText(),/测试项目使用榆木色/)
+  assert.equal((await calls()).slice(before).filter(c=>c.purpose==='sidelens-research').length,4)
+  await panel.getByRole('button',{name:'上一版回答'}).click()
+  console.log('PASS 重新查项目沿用只读研究模式、保留依据和原版回答')
   await checkHistory({page,panel,main,field,reply,selectedText,ask,calls,switchTo,a,b,plainDraft,capture})
   await page.getByRole('button',{name:'新建会话',exact:true}).first().click()
   await type('QUESTION_CARD')
@@ -242,6 +275,7 @@ async function run() {
   await page.locator('.sidelens-panel[data-saved=true]').waitFor()
   assert.equal(await card.isVisible(),true)
   console.log('PASS 真实主 Agent 选择题：题目和选项带入旁聊，讨论后仍待主线提交')
+  await checkControls({page,panel,field,calls,ask,capture,card,errors})
 }
 try {
   await run()

@@ -13,8 +13,14 @@ function shape(fields) {
     Object.keys(value).length === names.length &&
     names.every(key => Object.hasOwn(value, key) && fields[key](value[key]))
 }
-const isTurn = shape({ question: nonempty, answer: string,
-  complete: value => typeof value === 'boolean', project: value => typeof value === 'boolean' })
+const turnFields = { question: nonempty, answer: string,
+  complete: value => typeof value === 'boolean', project: value => typeof value === 'boolean' }
+const isSingleAnswer = shape(turnFields)
+const isVersioned = shape({ ...turnFields, complete: value => value === true, answer: nonempty,
+  alternatives: arrayOf(nonempty), index: integer })
+// The selected answer fits before, between or after the other chronological versions.
+const isTurn = turn => isSingleAnswer(turn) || (isVersioned(turn) &&
+  turn.alternatives.length > 0 && turn.index <= turn.alternatives.length)
 const isContext = arrayOf(shape({ role: role => role === 'user' || role === 'assistant', text: string }))
 const isThread = shape({
   id: nonempty, seq: integer, quote: nonempty, questionCard: value => value === false || nonempty(value),

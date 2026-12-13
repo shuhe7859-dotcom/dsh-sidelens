@@ -13,6 +13,7 @@ export function apply(ctx) {
     prepareCall: async () => ({model, stream})
   })
 }
+let comparison = 0
 async function* stream(options) {
   const side = options.purpose === 'sidelens'
   await appendFile(join(process.env.DSH_HOME,'calls.jsonl'), JSON.stringify({
@@ -33,6 +34,9 @@ async function* stream(options) {
     return
   }
   const parts = research ? [last.content[0].text] : side ? ['先看选区。','这条结论可以带回主线。','随后继续讨论。'] : ['主线原文：','普通追问使用固定背景。']
+  if (side && last.content[0].text === '比较两个选项') {
+    parts.splice(0,parts.length,'**配色方案 '+(++comparison)+'**','\n\n榆木色温暖，青色清冷。随后继续讨论。')
+  }
   if (side && last.content[0].text.startsWith('排版测试')) {
     parts.splice(0, parts.length, '**要点**\n\n' + '滚动示例\n\n'.repeat(45), '```js\nlet example = 1\n```', '\n\n结束')
   }

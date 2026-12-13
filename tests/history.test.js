@@ -76,6 +76,43 @@ test('按主会话、创建时间和工作区隔离多条讨论，关闭后可�
   assert.equal(state.leases, 0)
 })
 
+test('兼容 v0.2.0 旁聊，重启后保留回答版本和当前选择', async () => {
+  const store = await fixture()
+  const history = example()
+  const turns = history.threads[0].turns
+  turns.push({ question: '已停止', answer: '', complete: false, project: false })
+  const { revision } = await (await store.post({ ...write, history })).json()
+  assert.ok(revision)
+  await store.dispose()
+  const upgraded = await fixture(store.records)
+  assert.deepEqual(await (await upgraded.post(read)).json(), { revision, history })
+  for (const index of [0, 1, 2]) {
+    turns.push({ question: '问题 ' + index, answer: '当前版本', complete: true, project: index === 2,
+      alternatives: ['其余版本一', '其余版本二'], index })
+  }
+  const next = await (await upgraded.post({ ...write, revision, history })).json()
+  assert.ok(next.revision)
+  await upgraded.dispose()
+  const reopened = await fixture(store.records)
+  assert.deepEqual(await (await reopened.post(read)).json(), { revision: next.revision, history })
+})
+
+test('拒绝不完整的版本信息、非法下标、空回答及额外字段，不覆盖旧记录', async () => {
+  const { post } = await fixture()
+  const { revision } = await (await post(write)).json()
+  for (const invalid of [
+    { index: undefined }, { alternatives: undefined }, { alternatives: [] },
+    { alternatives: ['  '] }, { alternatives: [1] }, { alternatives: '版本' },
+    { index: -1 }, { index: 0.5 }, { index: 2 }, { index: '1' },
+    { complete: false }, { answer: '' }, { mainDraft: '草稿' }
+  ]) {
+    const history = example()
+    Object.assign(history.threads[0].turns[0], { alternatives: ['旧版本'], index: 1 }, invalid)
+    assert.equal((await post({ ...write, revision, history })).status, 400)
+  }
+  assert.deepEqual(await (await post(read)).json(), { revision, history: example() })
+})
+
 test('并发保存仅接受一次，过期请求不能覆盖或清空，写失败保留旧版本', async () => {
   const { post, state } = await fixture()
   const requests = await Promise.all([post(write), post(write)])

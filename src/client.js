@@ -17,9 +17,9 @@ window.__ModuleLoader__.load({
       if (!book.threads.length) return null
       return {
         selected: book.selected,
-        threads: book.threads.map(({ id, seq, quote, questionCard, title, turns, draft, busy, background, updatedAt }) =>
+        threads: book.threads.map(({ id, seq, quote, questionCard, title, turns, draft, busy, retry, background, updatedAt }) =>
           ({ id, seq, quote, questionCard, title, turns, background, updatedAt,
-            draft: draft || (busy && !turns.at(-1).complete ? turns.at(-1).question : '') }))
+            draft: draft || (busy && !retry && !turns.at(-1).complete ? turns.at(-1).question : '') }))
       }
     }
     async function historyRequest(body, keepalive = false) {
@@ -112,40 +112,51 @@ window.__ModuleLoader__.load({
       const style = document.createElement('style')
       style.textContent = `
         .sidelens-panel,.sidelens-action,.sidelens-question {
-          --sea:#0072bc;
-          --foam:color-mix(in srgb,#39adff 11%,var(--dsw-alias-bg-layer-1,#fff));
-          --ink:color-mix(in srgb,#138dde 25%,var(--dsw-alias-label-primary,#102e43));
-          --edge:color-mix(in srgb,#1a97df 24%,transparent);
+          --sea:#006eaf;--accent:#076da7;--surface:#fff;--ink:#133750;--muted:#47667b;
+          --foam:#eaf6ff;--bubble:#d8efff;--edge:#bfdeef;--wash:#f7fbff;
           font:14px/1.7 var(--dsw-font-family,system-ui);
+        }
+        body[data-ds-dark-theme] :is(.sidelens-panel,.sidelens-action,.sidelens-question) {
+          --sea:#006fae;--accent:#7fd1ff;--surface:#1f2b36;--ink:#e1f2ff;--muted:#abc5da;
+          --foam:#20384b;--bubble:#18456a;--edge:#385a72;--wash:#141e27;
+          color-scheme:dark
         }
         .sidelens-panel {
           box-sizing:border-box;display:flex;flex-direction:column;
           min-height:0;height:100%;padding:8px 14px 14px;gap:10px;overflow:auto;
           color:var(--ink);overflow-wrap:anywhere;
-          background:linear-gradient(180deg,#47baff0b,transparent 35%,#47baff08);
+          background:linear-gradient(180deg,var(--surface),var(--wash));
+          container-type:inline-size;
         }
-        .sidelens-panel > blockquote {
-          margin:0;padding:12px 16px 12px 40px;position:relative;
-          background:var(--foam);border:0;border-radius:16px;
-          max-height:25vh;overflow:auto;white-space:pre-wrap;
+        .sidelens-quote {
+          padding:12px 43px 12px 38px;position:relative;background:var(--foam);border-radius:16px;
         }
-        .sidelens-panel > blockquote::before {
+        .sidelens-quote blockquote {
+          margin:0;padding:0;color:inherit;background:none;border:0;
+          max-height:23vh;overflow:auto;scrollbar-width:thin;white-space:pre-wrap;
+        }
+        .sidelens-quote::before {
           content:'“';position:absolute;left:13px;top:9px;
-          color:#2397df;font: bold 32px/1 Georgia,serif;
+          color:var(--accent);font:bold 32px/1 Georgia,serif;
+        }
+        .sidelens-quote .sidelens-btn {position:absolute;right:6px;top:7px;padding:8px;color:var(--accent)}
+        .sidelens-quote .sidelens-btn:hover {background:var(--surface)}
+        .sidelens-quote[data-collapsed=true] blockquote {
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:1.7em;
         }
         .sidelens-panel > section {flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
-        .sidelens-panel article {margin:4px 2px 24px;white-space:pre-wrap}
+        .sidelens-panel article {margin:4px 2px 17px;white-space:pre-wrap}
         .sidelens-panel article > strong {
           display:block;width:fit-content;max-width:88%;box-sizing:border-box;
           text-wrap:pretty;margin:0 0 16px auto;padding:10px 15px;font-weight:500;
-          background:color-mix(in srgb,#1594ef 17%,var(--dsw-alias-bg-layer-1,#fff));
+          background:var(--bubble);
           color:var(--ink);border-radius:18px 18px 6px 18px;
         }
         .sidelens-panel [data-sidelens-answer] {white-space:normal;padding:0 6px;line-height:1.85;user-select:text}
         .sidelens-panel [role=status] {padding:0 6px;font-size:13px;color:var(--ink)}
         .sidelens-panel [role=status]:empty {display:none}
         .sidelens-panel form {
-          display:grid;gap:8px;background:var(--dsw-alias-bg-layer-1,#fff);
+          display:grid;grid-template-columns:minmax(0,1fr);gap:8px;background:var(--surface);
           border:1px solid var(--edge);border-radius:21px;padding:12px;
           box-shadow:0 4px 18px #006caf0d;
           transition:border-color .16s,box-shadow .16s;
@@ -154,11 +165,12 @@ window.__ModuleLoader__.load({
           border-color:#339fe6;box-shadow:0 0 0 3px #259ceb18,0 5px 20px #006caf0d;
         }
         .sidelens-panel textarea {
-          resize:none;box-sizing:border-box;width:100%;min-height:60px;padding:2px 5px;
-          background:transparent;color:inherit;caret-color:#168dd8;font:inherit;
+          resize:none;box-sizing:border-box;min-width:0;width:100%;min-height:54px;padding:2px 5px;
+          field-sizing:content;max-height:min(25vh,210px);overflow-y:auto;scrollbar-width:thin;
+          background:transparent;color:inherit;caret-color:var(--accent);font:inherit;
           border:0;outline:none;box-shadow:none;
         }
-        .sidelens-panel textarea::placeholder {color:color-mix(in srgb,var(--ink) 66%,transparent)}
+        .sidelens-panel :is(textarea,input)::placeholder {color:var(--muted)}
         .sidelens-panel form>div {display:flex;gap:8px;justify-content:space-between;align-items:center}
         .sidelens-action,.sidelens-question,.sidelens-panel form button {
           cursor:pointer;border:0;border-radius:999px;padding:7px 15px;
@@ -174,7 +186,7 @@ window.__ModuleLoader__.load({
         .sidelens-panel form button:enabled:hover,.sidelens-action:hover,.sidelens-question:hover {
           background:#005f9e;color:white;
         }
-        .sidelens-panel form button:disabled {cursor:default;opacity:.55}
+        .sidelens-panel button:disabled {cursor:default;opacity:.52}
         .sidelens-panel ::selection {background:#199ae947}
         .sidelens-bar,.sidelens-panel [role=status] {
           display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
@@ -186,21 +198,36 @@ window.__ModuleLoader__.load({
         .sidelens-btn {
           font-size:13px;font-weight:500;display:inline-flex;gap:6px;align-items:center;justify-content:center;
         }
-        .sidelens-btn:hover,.sidelens-resume:hover {background:var(--foam)}
+        .sidelens-btn:enabled:hover,.sidelens-resume:hover {background:var(--foam);color:var(--accent)}
+        .sidelens-tools,.sidelens-versions {
+          display:flex;align-items:center;color:var(--muted);gap:2px;font-size:12px;
+        }
+        .sidelens-tools {margin-top:6px;flex-wrap:wrap}
+        .sidelens-tools .sidelens-btn {font-size:12px;padding:6px;gap:5px}
+        .sidelens-versions {margin-left:auto;font-variant-numeric:tabular-nums}
+        .sidelens-versions .sidelens-btn {padding-inline:4px}
         .sidelens-btn.primary,.sidelens-btn.danger {background:var(--sea);color:white;padding-inline:16px}
         .sidelens-btn.danger {background:#b63040}
-        .sidelens-btn:is(.primary,.danger):hover {filter:brightness(.92)}
+        .sidelens-btn:is(.primary,.danger):enabled:hover {background:#005c95;color:white}
+        .sidelens-btn.danger:enabled:hover {background:#9e2434}
         .sidelens-panel :is(button,input):focus-visible {outline:2px solid #269be1;outline-offset:-2px}
-        .sidelens-panel small {font-size:12px;color:color-mix(in srgb,var(--ink) 76%,transparent)}
+        .sidelens-panel small {font-size:12px;color:var(--muted)}
         .sidelens-panel [role=alert],.sidelens-preview {
           padding:12px;border-radius:16px;background:var(--foam);font-size:13px;
         }
-        .sidelens-panel .sidelens-preview {flex:none;border:1px solid var(--edge);display:grid;gap:8px}
-        .sidelens-diff {
-          max-height:19vh;overflow:auto;white-space:pre-wrap;user-select:text;
-          background:var(--dsw-alias-bg-layer-1,#fff);padding:10px;border-radius:10px;
+        .sidelens-panel .sidelens-preview {
+          flex:none;border:1px solid var(--edge);display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
         }
-        .sidelens-diff mark {color:var(--ink);background:#13a8fb36}
+        .sidelens-diff {
+          max-height:11vh;overflow:auto;white-space:pre-wrap;user-select:text;color:var(--muted);
+        }
+        .sidelens-diff:empty {display:none}
+        .sidelens-preview label {color:var(--accent);font-weight:500}
+        .sidelens-preview textarea {
+          display:block;background:var(--surface);color:var(--ink);font-weight:400;
+          padding:9px 11px;border-radius:12px;border:1px solid var(--edge);margin-top:4px;max-height:18vh;
+        }
+        .sidelens-preview textarea:focus {border-color:var(--accent)}
         .sidelens-confirm>div {display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
         .sidelens-history {display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
         .sidelens-history input {
@@ -218,7 +245,7 @@ window.__ModuleLoader__.load({
         .sidelens-resume>*,.sidelens-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         .sidelens-resume>b,.sidelens-title {font-weight:600}
         .sidelens-resume>span {font-size:13px}
-        .sidelens-panel:has(.sidelens-preview)>blockquote {max-height:10vh}
+        .sidelens-panel:has(.sidelens-preview) blockquote {max-height:10vh}
         .sidelens-panel:has(.sidelens-preview)>form {display:none}
         .sidelens-bar .sidelens-count {
           display:inline-block;padding:0 6px;background:var(--foam);border-radius:10px;font-size:12px;
@@ -227,6 +254,10 @@ window.__ModuleLoader__.load({
         .sidelens-panel>.sidelens-bar {min-height:34px}
         .sidelens-panel [role=status]>.sidelens-btn {margin-left:auto;background:var(--foam)}
         .sidelens-panel [role=status]>.sidelens-btn:hover {background:var(--sea);color:white}
+        @container (max-width:310px) {
+          .sidelens-bar .sidelens-btn,.sidelens-panel form button {padding-inline:7px}
+          .sidelens-panel>.sidelens-bar small {font-size:11px}
+        }
         @media (prefers-reduced-motion:reduce) {
           .sidelens-panel button,.sidelens-panel form {transition:none}
         }
@@ -251,10 +282,10 @@ window.__ModuleLoader__.load({
         if (answer && answer === end.closest('[data-sidelens-answer]')) {
           const book = books.get(sessionId)
           const thread = selected(book)
-          if (!thread || answer.dataset.sidelensAnswer !== thread.id) return
+          if (!thread || book.preview || answer.dataset.sidelensAnswer !== thread.id) return
           actions.textContent = '带回主线'
           run = () => {
-            if (!current(thread) || !answer.isConnected || book.browsing) return
+            if (!current(thread) || !answer.isConnected || book.browsing || book.preview) return
             preview(book, thread, text.replace(/[\uE100-\uE11D\uFFFC]/gu,''))
           }
         } else {
@@ -286,26 +317,27 @@ window.__ModuleLoader__.load({
         const { detectText, clipboardText } = shell.projection
         const start = detectText.length
         const separator = !start || clipboardText.endsWith('\n') ? '' : '\n'
-        book.preview = { shell, text, before:clipboardText, suffix:separator + text, changed,
+        book.preview = { shell, text, before:clipboardText, separator, changed,
           span:{...shell.actions.captureInsertion(), start, end:start} }
         thread.notice = ''
         publish()
       }
 
       function append(book, thread, plan) {
-        if (!current(thread) || book.browsing || book.preview !== plan) return
+        if (!current(thread) || book.browsing || book.preview !== plan || !plan.text.trim()) return
         const shell = ctx.conversation.input.shell(thread.sessionId)
         if (shell !== plan.shell || shell.actions.captureInsertion().draftRev !== plan.span.draftRev ||
             shell.projection.clipboardText !== plan.before) {
           preview(book, thread, plan.text, true)
           return
         }
-        if (!shell.actions.insertText(plan.suffix, plan.span)) {
+        const suffix = plan.separator + plan.text
+        if (!shell.actions.insertText(suffix, plan.span)) {
           thread.notice = '草稿正忙，请稍后重试'
         } else {
           book.preview = null
           const {draftRev} = shell.actions.captureInsertion()
-          book.undo = {thread, shell, draftRev, start:plan.span.start, suffix:plan.suffix}
+          book.undo = {thread, shell, draftRev, start:plan.span.start, suffix}
           thread.notice = '已追加到主线草稿'
         }
         publish()
@@ -350,21 +382,46 @@ window.__ModuleLoader__.load({
         activate(book, thread || createThread(book, seq, quote, questionCard))
         ctx.sidebarRight.openTabFromTarget(kind, target)
         requestAnimationFrame(() => {
-          if (active() === sessionId) document.querySelector('.sidelens-panel textarea')?.focus()
+          if (active() === sessionId) document.querySelector('.sidelens-panel form textarea')?.focus()
         })
       }
 
-      async function send(thread, project = false) {
-        const question = thread.draft.trim() || (project ? '请查项目，核实这段讨论。' : '')
+      function answers(turn) {
+        const list = [...(turn.alternatives || [])]
+        list.splice(turn.index ?? 0, 0, turn.answer)
+        return list
+      }
+      function chooseVersion(thread, turn, index) {
+        if (thread.busy || !current(thread) || !thread.turns.includes(turn)) return
+        const list = answers(turn)
+        if (!list[index]) return
+        hide()
+        const [answer] = list.splice(index, 1)
+        Object.assign(turn, {answer, alternatives:list, index})
+        persist(thread)
+      }
+
+      async function send(thread, project = false, target = null) {
+        const question = target?.question ?? (thread.draft.trim() || (project ? '请查项目，核实这段讨论。' : ''))
         if (!question || thread.busy || !current(thread)) return
+        const end = target ? thread.turns.indexOf(target) : thread.turns.length
+        if (end < 0 || books.get(thread.sessionId).preview) return
+        hide()
         const abort = new AbortController()
         thread.abort = abort
         controllers.add(abort)
-        const turns = thread.turns.filter(t => t.complete).map(({question, answer}) => ({question, answer}))
+        const turns = thread.turns.slice(0,end).filter(t => t.complete).map(({question, answer}) => ({question, answer}))
         const turn = { question, answer: '', complete: false, project }
-        thread.turns.push(turn)
-        Object.assign(thread, { busy: true, draft: '', notice: '' })
-        persist(thread)
+        Object.assign(thread, {busy:true, notice:''})
+        if (target) {
+          // Keep the committed answer in storage until the entire replacement succeeds.
+          thread.retry = {target, turn}
+          publish()
+        } else {
+          thread.turns.push(turn)
+          thread.draft = ''
+          persist(thread)
+        }
         try {
           const response = await fetch('/api/sidelens/chat', { method: 'POST', signal: abort.signal,
             headers: { 'content-type': 'application/json' },
@@ -391,12 +448,20 @@ window.__ModuleLoader__.load({
               publish()
             }
           }
-          if (!turn.complete) throw new Error('连接已中断')
+          if (!turn.complete || !turn.answer.trim()) throw new Error('未收到完整回答')
+          if (target) {
+            if (target.complete && target.answer.trim()) {
+              const alternatives = answers(target)
+              Object.assign(turn,{alternatives,index:alternatives.length})
+            }
+            thread.turns[end] = turn
+          }
         } catch (error) {
           thread.notice = abort.signal.aborted ? '已停止生成' : error.message
-          thread.draft ||= question
+          if (!target) thread.draft ||= question
         } finally {
           controllers.delete(abort)
+          thread.retry = null
           thread.busy = false
           persist(thread)
         }
@@ -415,7 +480,7 @@ window.__ModuleLoader__.load({
         const keyword = query.trim().toLowerCase()
         const rows = book.threads.filter(t => !keyword ||
           [t.title,t.quote,t.draft].some(s => s.toLowerCase().includes(keyword)) ||
-          t.turns.some(r => r.question.toLowerCase().includes(keyword) || r.answer.toLowerCase().includes(keyword)))
+          t.turns.some(r => r.question.toLowerCase().includes(keyword) || answers(r).some(a=>a.toLowerCase().includes(keyword))))
           .sort((a,b) => b.updatedAt-a.updatedAt)
         function discard() {
           if (active() !== book.sessionId || !book.browsing) return
@@ -469,11 +534,16 @@ window.__ModuleLoader__.load({
           h('div',{className:'sidelens-bar'}, h('b',null,'回填预览'), h('small',null,'仅追加，不发送')),
           plan.changed && h('div',{role:'alert'},'主线草稿已变动，预览已更新，请重新确认。'),
           h('div',{className:'sidelens-diff'},
-            plan.before && h('span',null,plan.before.length > 180 ? '…'+plan.before.slice(-180) : plan.before),
-            h('mark',null,plan.suffix)),
+            plan.before && h('span',null,plan.before.length > 180 ? '…'+plan.before.slice(-180) : plan.before)),
+          h('label',null,'待追加内容',
+            h('textarea', {rows:2,autoFocus:true,value:plan.text,'aria-label':'待追加内容',
+              onChange:e=>{
+                plan.text = e.target.value.replace(/[\uE100-\uE11D\uFFFC]/gu,'')
+                publish()
+              }})),
           h('div',{className:'sidelens-bar'},button('取消',cancel),
             thread.busy && button('停止生成',()=>thread.abort.abort()),
-            button('确认追加',()=>append(book,thread,plan),{className:'sidelens-btn primary'})))
+            button('确认追加',()=>append(book,thread,plan),{className:'sidelens-btn primary',disabled:!plan.text.trim()})))
       }
 
       function Panel({ sessionId }) {
@@ -498,7 +568,50 @@ window.__ModuleLoader__.load({
           book?.loading ? '正在读取旁聊…' : !thread ? '选中主对话中的一句话，点击「问旁研」。'
             : book.browsing ? h(History,{key:sessionId,book}) : h(Chat,{key:thread.id,book,thread}))
       }
+      function ResponseTurn({book,thread,turn}) {
+        const [copied, setCopied] = React.useState(false)
+        const pending = thread.retry?.target === turn
+        const shown = pending ? thread.retry.turn : turn
+        const streaming = pending || (thread.busy && !thread.retry && turn === thread.turns.at(-1))
+        const index = turn.index ?? 0
+        const count = (turn.alternatives?.length ?? 0)+1
+        const disabled = thread.busy || !!book.preview
+        const label = turn.project ? '重新查项目' : '重新生成'
+        React.useEffect(()=>{
+          if (!copied) return
+          const timer = setTimeout(()=>setCopied(false),1800)
+          return ()=>clearTimeout(timer)
+        },[copied])
+        async function copy() {
+          try {
+            await navigator.clipboard.writeText(turn.answer)
+            setCopied(true)
+          } catch {
+            thread.notice = '无法访问剪贴板，请选中回答手动复制'
+            publish()
+          }
+        }
+        return h('article',null,
+          h('strong',null,turn.question),
+          h('div',{'data-sidelens-answer':thread.id,key:pending?'pending':index},
+            shown.answer && h(MarkdownText,{text:shown.answer,labels,streaming})),
+          !streaming && !turn.complete && h('small',null,'未完成 · 不参与后续追问'),
+          !streaming && h('div',{className:'sidelens-tools'},
+            turn.answer && button(h(React.Fragment,null,
+              icon(copied?'M4 12l5 5L20 6':'M9 8h11v13H9zM15 5V3H4v13h2'),copied?'已复制':'复制'),
+              copy,{'aria-label':copied?'已复制':'复制回答',title:'复制完整回答（Markdown）'}),
+            button(h(React.Fragment,null,icon('M3 5v6h6M3 11a9 9 0 1 1 2 7'),label),
+              ()=>void send(thread,turn.project,turn),{disabled,title:turn.project?'重新读取工作区并回答':'使用本轮之前的上下文再次回答'}),
+            count>1 && h('div',{className:'sidelens-versions'},
+              button(icon('M15 6l-6 6 6 6'),()=>chooseVersion(thread,turn,index-1),
+                {disabled:disabled || index===0,'aria-label':'上一版回答'}),
+              h('span',null,(index+1)+' / '+count),
+              button(icon('M9 6l6 6-6 6'),()=>chooseVersion(thread,turn,index+1),
+                {disabled:disabled || index===count-1,'aria-label':'下一版回答'}))))
+      }
       function Chat({book, thread}) {
+        const [collapsed,collapse] = React.useState(false)
+        const quoteId = React.useId()
         const input = React.useRef(null)
         const history = React.useRef(null)
         const following = React.useRef(true)
@@ -508,8 +621,8 @@ window.__ModuleLoader__.load({
         }, [thread, last])
         React.useLayoutEffect(() => {
           const list = history.current
-          if (list && following.current) list.scrollTop = list.scrollHeight
-        }, [thread, last, last?.answer, thread?.busy])
+          if (list && following.current && (!thread.retry || thread.retry.target === last)) list.scrollTop = list.scrollHeight
+        }, [thread, last, last?.answer, thread?.busy, thread.retry?.turn.answer, collapsed])
         function onKeyDown(event) {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing ||
               event.nativeEvent.keyCode === 229) return
@@ -531,15 +644,16 @@ window.__ModuleLoader__.load({
               if (current(thread)) activate(book,createThread(book,thread.seq,thread.quote,thread.questionCard))
             },{title:'围绕同一引用开启独立讨论'})),
           thread.title && h('b',{className:'sidelens-title'},thread.title),
-          h('blockquote', null, thread.quote),
+          h('div',{className:'sidelens-quote','data-collapsed':collapsed},
+            h('blockquote', {id:quoteId}, thread.quote),
+            button(icon(collapsed?'M6 9l6 6 6-6':'M6 15l6-6 6 6'),()=>collapse(!collapsed),{
+              'aria-label':collapsed?'展开引用':'折叠引用',title:collapsed?'展开引用':'折叠引用',
+              'aria-expanded':!collapsed,'aria-controls':quoteId})),
           h('section', {ref:history, onScroll:e => {
             const list = e.currentTarget
             following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24
-          }}, thread.turns.map((t,i) => h('article', {key:i},
-            h('strong', null, t.question), h('div', {'data-sidelens-answer':thread.id},
-              t.answer && h(MarkdownText, {text:t.answer, labels, streaming:thread.busy && t === last})),
-              !t.complete && !(thread.busy && t === last) && h('small',null,'未完成 · 不参与后续追问')))),
-          h('div', {role:'status'}, thread.notice || (thread.busy ? '正在回答…' : ''),
+          }}, thread.turns.map((turn,i) => h(ResponseTurn,{key:i+'-'+(turn.index??0),book,thread,turn}))),
+          h('div', {role:'status'}, thread.notice || (thread.retry ? '正在重新生成…' : thread.busy ? '正在回答…' : ''),
             record?.thread === thread && !book.preview && button('撤销追加',()=>undo(book,record))),
           book.preview && h(Preview,{book,thread,plan:book.preview}),
           h('form', {onSubmit:e => { e.preventDefault(); void send(thread) }},
@@ -551,7 +665,7 @@ window.__ModuleLoader__.load({
                     event.preventDefault()
                     thread.abort.abort()
                   }}, '停止生成')
-                : h('button', {type:'submit', disabled:!thread.draft.trim()}, '发送追问'),
+                : h('button', {type:'submit','aria-label':'发送追问', disabled:!thread.draft.trim()}, '发送追问'),
               h('button', {type:'button', disabled:thread.busy, onClick:()=>void send(thread,true)}, '查项目'))))
       }
       function attachQuestionButtons() {
