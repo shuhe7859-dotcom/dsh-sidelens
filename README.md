@@ -15,15 +15,21 @@ v0.2.1 可以读取 v0.2.0 历史。回答版本也会保存在本地并占用�
 
 ## 安装 v0.2.1
 
-v0.2.1 已在 Windows 上的 DSH Web 0.2.0-rc.2 和 Chrome 验证。Desktop 原生窗口的实测记录对应 v0.2.0。下载 [v0.2.1 安装包](https://github.com/shuhe7859-dotcom/dsh-sidelens/releases/download/v0.2.1/dsh-sidelens-0.2.1.tgz)，在下载目录打开 PowerShell 7。按使用的客户端选择下面一组命令，将第一行改为本机的 `dsh.cmd` 路径。安装预制包无需安装开发依赖。
+下载 [v0.2.1 安装包](https://github.com/shuhe7859-dotcom/dsh-sidelens/releases/download/v0.2.1/dsh-sidelens-0.2.1.tgz)，在下载目录打开 PowerShell 7。按使用的客户端选择下面一组命令即可，无需解压或安装开发依赖。
+
+如果 PowerShell 找不到 `dsh`，请在 DSH Desktop 安装目录下找到 `resources\runtime\cli\bin`，将该文件夹加入 `PATH`，再重新打开终端。也可以只在当前 PowerShell 窗口运行以下命令，按提示粘贴包含 `dsh.cmd` 的文件夹路径。
+
+```powershell
+$bin = Read-Host '请输入 dsh.cmd 所在的文件夹路径'
+$env:Path = "$bin;$env:Path"
+```
 
 ### DSH Desktop
 
 先从系统托盘退出 DSH Desktop，确保使用同一配置的实例已关闭。关闭窗口可能只会将应用隐藏到托盘。
 
 ```powershell
-$dsh = 'D:\APPS\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
-& $dsh plugin --profile desktop add (Resolve-Path '.\dsh-sidelens-0.2.1.tgz').Path
+dsh plugin --profile desktop add (Resolve-Path '.\dsh-sidelens-0.2.1.tgz').Path
 ```
 
 安装完成后，照常打开 DSH Desktop。选中一段主线回答，点击「问旁研」即可在右栏开始讨论。
@@ -33,9 +39,8 @@ $dsh = 'D:\APPS\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 先退出使用同一配置的 DSH 实例。
 
 ```powershell
-$dsh = 'D:\APPS\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
-& $dsh plugin --profile web add (Resolve-Path '.\dsh-sidelens-0.2.1.tgz').Path
-& $dsh web --no-open
+dsh plugin --profile web add (Resolve-Path '.\dsh-sidelens-0.2.1.tgz').Path
+dsh web --no-open
 ```
 
 打开终端打印的访问地址，选择要讨论的项目工作区。两个客户端都需要在 DSH 中配置可用的默认模型才能提问。若从源码检出，先执行 `npm pack` 生成同名安装包。
